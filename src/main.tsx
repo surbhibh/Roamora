@@ -1,5 +1,103 @@
-import { useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { User } from '@supabase/supabase-js';
+import { supabase } from './lib/supabase';
 import './styles.css';
-function App(){const [name,setName]=useState('');const [trips,setTrips]=useState<string[]>([]);return <main><header>ROAMORA <span>Travel better, together.</span></header><section><p className="eyebrow">YOUR WORKSPACE</p><h1>Where to next?</h1><p>Make room for your next adventure.</p><form onSubmit={e=>{e.preventDefault();if(name.trim()){setTrips(t=>[...t,name.trim()]);setName('')}}}><label htmlFor="trip">Trip name</label><input id="trip" value={name} onChange={e=>setName(e.target.value)} placeholder="Name your next journey" required/><button>Create trip</button></form></section><h2>My trips</h2>{trips.length?trips.map((t,i)=><article key={i}>{t}</article>):<p>No trips yet. Your journey starts here.</p>}<small>Foundation preview · trips are temporary until database integration.</small></main>}
-createRoot(document.getElementById('root')!).render(<App/>);
+
+type Trip = { id: string; name: string; base_currency: string; starts_on: string | null; ends_on: string | null; created_at: string };
+function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [initializing, setInitializing] = useState(true);
+  const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
+  const [currency, setCurrency] = useState('INR');
+  const [startsOn, setStartsOn] = useState('');
+  const [endsOn, setEndsOn] = useState('');
+  const [trips, setTrips] = useState<Trip[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+    supabase.auth.getUser().then(({ data, error }) => {
+      if (!mounted) return;
+      if (error && error.name !== 'AuthSessionMissingError') setMessage(error.message);
+      setUser(data.user ?? null);
+      setInitializing(false);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null));
+    return () => { mounted = false; subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!user) { setTrips([]); return; }
+    let active = true;
+    supabase.from('trips').select('id,name,base_currency,starts_on,ends_on,created_at')
+      .order('created_at', { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setMessage(error.message);
+        else setTrips(data ?? []);
+      });
+    return () => { active = false; };
+  }, [user]);
+
+  async function signIn(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setMessage('');
+    const { error } = await supabase.auth.signInWithOtp({
+      email: email.trim(),
+      options: { emailRedirectTo: window.location.origin }
+    });
+    setMessage(error ? error.message : 'Check your email for a sign-in link.');
+    setBusy(false);
+  }
+  async function addTrip(event: FormEvent) {
+    event.preventDefault();
+    if (!user || !name.trim()) return;
+    if (startsOn && endsOn && startsOn > endsOn) { setMessage('End date must be after start date.'); return; }
+    setBusy(true); setMessage('');
+    const { data, error } = await supabase.from('trips').insert({
+      name: name.trim(), created_by: user.id, base_currency: currency,
+      starts_on: startsOn || null, ends_on: endsOn || null
+    }).select('id,name,base_currency,starts_on,ends_on,created_at').single();
+    if (error) setMessage(error.message);
+    else if (data) { setTrips(prev => [data, ...prev]); setName(''); setStartsOn(''); setEndsOn(''); setMessage('Your trip is saved.'); }
+    setBusy(false);
+  }
+
+  return <main>
+    <header><strong>ROAMORA<span className="brand-dot">.</span></strong><span>Travel better, together.</span>
+      {user && <button className="text-button" onClick={() => void supabase.auth.signOut()}>Sign out</button>}
+    </header>
+    <section className="hero"><p className="eyebrow">YOUR JOURNEY STARTS HERE</p><h1>Where to next?</h1>
+      <p>One beautiful place for every adventure, whether you're travelling solo or together.</p></section>
+    {initializing ? <p role="status">Loading your workspace…</p> : !user ?
+      <section className="panel"><h2>Welcome to Roamora</h2><p>Sign in securely with an email link. No password needed.</p>
+        <form onSubmit={signIn}><label htmlFor="email">Email address</label>
+          <input id="email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
+          <button disabled={busy}>{busy ? 'Sending…' : 'Email me a sign-in link'}</button></form>
+      </section> :
+      <>
+        <section className="panel"><div className="section-heading"><h2>Create a new trip</h2><span>✦ Your next chapter</span></div>
+          <form onSubmit={addTrip}>
+            <label htmlFor="name">Trip name</label>
+            <input id="name" maxLength={120} value={name} onChange={e => setName(e.target.value)} required placeholder="A new adventure…" />
+            <div className="two"><div><label htmlFor="start">Start date (optional)</label><input id="start" type="date" value={startsOn} onChange={e => setStartsOn(e.target.value)} /></div>
+              <div><label htmlFor="end">End date (optional)</label><input id="end" type="date" min={startsOn || undefined} value={endsOn} onChange={e => setEndsOn(e.target.value)} /></div></div>
+            <label htmlFor="currency">Trip currency</label>
+            <select id="currency" value={currency} onChange={e => setCurrency(e.target.value)}><option value="INR">INR · Indian Rupee</option><option value="GEL">GEL · Georgian Lari</option><option value="USD">USD · US Dollar</option><option value="EUR">EUR · Euro</option><option value="GBP">GBP · British Pound</option><option value="AED">AED · UAE Dirham</option></select>
+            <button disabled={busy}>{busy ? 'Saving…' : 'Create trip'}</button>
+          </form>
+        </section>
+        <section className="trips"><div className="section-heading"><h2>Your trips</h2><span>{trips.length} adventures</span></div>
+          {trips.length ? <div className="cards">{trips.map(trip => <article key={trip.id}>
+            <span className="eyebrow">TRAVEL WORKSPACE</span><h3>{trip.name}</h3>
+            <p>{trip.starts_on || 'Dates to be decided'}{trip.ends_on ? ' — ' + trip.ends_on : ''}</p><span className="chip">{trip.base_currency}</span>
+          </article>)}</div> : <p className="empty">No trips yet. Your journey starts here.</p>}
+        </section>
+      </>}
+    {message && <p role="status" className="feedback">{message}</p>}
+    <footer>Thoughtfully made for journeys worth remembering. · v0.2</footer>
+  </main>;
+}
+createRoot(document.getElementById('root')!).render(<App />);
