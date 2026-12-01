@@ -309,7 +309,7 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
         </div>)}
         {removalTarget && <div className="removal-confirmation" role="group" aria-label="Confirm traveller removal">
           <strong>Remove {label(removalTarget)}?</strong>
-          <p>They will lose access to this trip. Existing financial records will not be deleted. Removal is blocked if they have participated in shared expenses or settlements.</p>
+          <p>They will lose access to this trip. Existing financial records will not be deleted. They can be removed once their group balance is fully settled.</p>
           <div className="button-row"><button type="button" disabled={busy} onClick={()=>void removeTraveller(removalTarget)}>Confirm removal</button>
             <button type="button" className="compact-btn" onClick={()=>setRemovalTarget(null)}>Cancel</button></div>
         </div>}
