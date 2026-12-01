@@ -12,7 +12,7 @@ type Settlement = { id: string; from_user: string; to_user: string; amount_minor
 type Activity = { id: string; created_by: string; title: string; activity_date: string; start_time: string | null; location: string; notes: string };
 type Reservation = { id: string; created_by: string; kind: string; title: string; reference: string; visibility: 'private' | 'shared'; starts_at: string | null; notes: string };
 type Checklist = { id: string; created_by: string; label: string; completed: boolean; visibility: 'private' | 'shared' };
-type Tab = 'overview' | 'expenses' | 'members' | 'itinerary' | 'settlements' | 'bookings' | 'checklist';
+type Tab = 'overview' | 'expenses' | 'members' | 'itinerary' | 'settlements' | 'bookings' | 'checklist' | 'analytics';
 
 const today = () => new Date().toLocaleDateString('en-CA');
 function fmt(minor: number, currency: string) {
@@ -113,6 +113,29 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
     return totals;
   }, [members, shared, splits, settlements]);
   const myNet = net[userId] || 0;
+  const suggestedPayments = useMemo(() => {
+    const debtors = Object.entries(net).filter(([,amount]) => amount < 0).map(([id,amount]) => ({id,amount:-amount}));
+    const creditors = Object.entries(net).filter(([,amount]) => amount > 0).map(([id,amount]) => ({id,amount}));
+    const results: {from:string;to:string;amount:number}[] = [];
+    let i=0, j=0;
+    while(i<debtors.length && j<creditors.length) {
+      const amount=Math.min(debtors[i].amount,creditors[j].amount);
+      results.push({from:debtors[i].id,to:creditors[j].id,amount});
+      debtors[i].amount-=amount;creditors[j].amount-=amount;
+      if(debtors[i].amount===0)i++;
+      if(creditors[j].amount===0)j++;
+    }
+    return results;
+  }, [net]);
+  const spendingByDay = useMemo(() => {
+    const daily:Record<string,{private:number;shared:number}> = {};
+    for(const e of expenses) {
+      if(!(e.incurred_on in daily))daily[e.incurred_on]={private:0,shared:0};
+      if(e.visibility==='shared') daily[e.incurred_on].shared+=e.amount_minor;
+      else if(e.created_by===userId)daily[e.incurred_on].private+=e.amount_minor;
+    }
+    return Object.entries(daily).sort(([a],[b])=>a.localeCompare(b));
+  },[expenses,userId]);
 
   async function addExpense(e: FormEvent) {
     e.preventDefault();
@@ -217,7 +240,7 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
     <div className="workspace-heading"><p className="eyebrow">ROAMORA TRIP WORKSPACE</p><h1>{trip.name}</h1>
       <p>{trip.starts_on ? dateLabel(trip.starts_on) : 'Dates to be decided'}{trip.ends_on ? ' — ' + dateLabel(trip.ends_on) : ''} · {trip.base_currency} · {members.length} traveller(s)</p></div>
     <nav className="trip-tabs" aria-label="Trip sections">
-      {(['overview','expenses','members','itinerary','bookings','checklist','settlements'] as Tab[]).map(t =>
+      {(['overview','expenses','members','itinerary','bookings','checklist','settlements','analytics'] as Tab[]).map(t =>
         <button type="button" key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => { setTab(t); setNotice(''); }}>{t === 'members' ? 'Friends' : t[0].toUpperCase() + t.slice(1)}</button>)}
     </nav>
     {loading && <p role="status">Loading your trip…</p>}
@@ -312,6 +335,8 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
     {tab === 'settlements' && <>
       <section className="panel"><h2>Group balances</h2><p>Positive amounts mean the group owes that traveller. Negative amounts mean they owe the group. Only shared expenses count here.</p>
         {members.map(m => <div className="expense-row" key={m.user_id}><strong>{label(m.user_id)}</strong><strong>{net[m.user_id]===0 ? 'Settled' : (net[m.user_id]>0?'Gets back ':'Owes ')+fmt(Math.abs(net[m.user_id]||0),trip.base_currency)}</strong></div>)}
+        <h3>Suggested payments</h3>
+        {suggestedPayments.length ? suggestedPayments.map((p,i)=><div className="expense-row" key={i}><span>{label(p.from)} → {label(p.to)}</span><strong>{fmt(p.amount,trip.base_currency)}</strong></div>) : <p>Everyone is settled.</p>}
       </section>
       {members.length>1 && <section className="panel" style={{marginTop:18}}><h2>Record a payment</h2><p>Only record payments you actually sent to another traveller.</p>
         <form onSubmit={addSettlement}><label htmlFor="settle-to">Paid to</label><select id="settle-to" required value={settleTo} onChange={e=>setSettleTo(e.target.value)}>
@@ -319,6 +344,20 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
           <label htmlFor="settle-amount">Amount ({trip.base_currency})</label><input id="settle-amount" required inputMode="decimal" value={settleAmount} onChange={e=>setSettleAmount(e.target.value)}/><button disabled={busy}>Record settlement</button>
         </form></section>}
       <section className="trips"><h2>Settlement history</h2>{settlements.length?<div className="expense-list">{settlements.map(s=><div className="expense-row" key={s.id}><div><strong>{label(s.from_user)} paid {label(s.to_user)}</strong><small>{dateLabel(s.settled_on)}</small></div><strong>{fmt(s.amount_minor,trip.base_currency)}</strong></div>)}</div>:<p className="empty">No payments recorded.</p>}</section>
+    </>}
+    {tab === 'analytics' && <>
+      <div className="workspace-stats">
+        <div className="metric"><span>My private spending</span><strong>{fmt(spent,trip.base_currency)}</strong></div>
+        <div className="metric"><span>My group share</span><strong>{fmt(myShares,trip.base_currency)}</strong></div>
+        <div className="metric"><span>My combined trip cost</span><strong>{fmt(spent+myShares,trip.base_currency)}</strong></div>
+        <div className="metric"><span>Group expense total</span><strong>{fmt(sharedTotal,trip.base_currency)}</strong></div>
+      </div>
+      <section className="panel"><div className="section-heading"><h2>Daily spending</h2><button className="compact-btn" type="button" onClick={exportCsv}>Export CSV</button></div>
+        <p>Daily private and group expense totals in {trip.base_currency}.</p>
+        {spendingByDay.length?spendingByDay.map(([day,totals])=><div className="expense-row" key={day}>
+          <strong>{dateLabel(day)}</strong><div style={{textAlign:'right'}}><span>Mine: {fmt(totals.private,trip.base_currency)}</span>
+          <small>Group: {fmt(totals.shared,trip.base_currency)}</small></div></div>):<p>No expense data to analyse yet.</p>}
+      </section>
     </>}
     {notice && <p className="feedback" role="status">{notice}</p>}
   </section>;
