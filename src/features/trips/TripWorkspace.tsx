@@ -14,7 +14,7 @@ type Reservation = { id: string; created_by: string; kind: string; title: string
 type Checklist = { id: string; created_by: string; label: string; completed: boolean; visibility: 'private' | 'shared' };
 type Tab = 'overview' | 'expenses' | 'members' | 'itinerary' | 'settlements' | 'bookings' | 'checklist' | 'analytics';
 
-const today = () => new Date().toLocaleDateString('en-CA');
+const today = () => { const d = new Date(); const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return local.toISOString().slice(0, 10); };
 function fmt(minor: number, currency: string) {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(minor / 100);
 }
