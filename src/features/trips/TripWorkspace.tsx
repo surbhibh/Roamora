@@ -5,7 +5,7 @@ export type TravelTrip = {
   id: string; name: string; base_currency: string;
   starts_on: string | null; ends_on: string | null; created_at: string;
 };
-type Member = { trip_id: string; user_id: string; role: string; display_name: string };
+type Member = { trip_id: string; user_id: string; role: string; display_name: string; removed_at: string | null };
 type Expense = { id: string; title: string; amount_minor: number; currency: string; incurred_on: string; visibility: 'private' | 'shared'; created_by: string; paid_by: string };
 type Split = { expense_id: string; user_id: string; share_minor: number };
 type Settlement = { id: string; from_user: string; to_user: string; amount_minor: number; settled_on: string };
@@ -66,10 +66,11 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [removalTarget, setRemovalTarget] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const [m, e, s, st, a, b, r, c] = await Promise.all([
-      supabase.from('trip_members').select('trip_id,user_id,role,display_name').eq('trip_id', trip.id),
+      supabase.from('trip_members').select('trip_id,user_id,role,display_name,removed_at').eq('trip_id', trip.id),
       supabase.from('expenses').select('id,title,amount_minor,currency,incurred_on,visibility,created_by,paid_by').eq('trip_id', trip.id).order('incurred_on', { ascending: false }),
       supabase.from('expense_splits').select('expense_id,user_id,share_minor').eq('trip_id', trip.id),
       supabase.from('settlements').select('id,from_user,to_user,amount_minor,settled_on').eq('trip_id', trip.id).order('settled_on', { ascending: false }),
@@ -93,6 +94,7 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
   }, [trip.id, userId]);
   useEffect(() => { void load(); }, [load]);
 
+  const activeMembers = members.filter(m => !m.removed_at);
   const label = (id: string) => {
     const nick = members.find(m => m.user_id === id)?.display_name?.trim();
     return (id === userId ? 'You' : nick || 'Traveller ' + id.slice(0, 6));
@@ -163,6 +165,20 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
     setBusy(false);
   }
 
+  async function removeTraveller(id: string) {
+    if (id === userId || !activeMembers.some(m => m.user_id === id && m.role === 'member')) return;
+    setBusy(true); setNotice('');
+    const { error } = await supabase.rpc('remove_trip_member', { p_trip: trip.id, p_member: id });
+    if (error) setNotice(error.message);
+    else {
+      setNotice('Traveller removed from this trip. Past records are preserved.');
+      setRemovalTarget(null);
+      setSelected(previous => previous.filter(user => user !== id));
+      if (payer === id) setPayer(userId);
+      await load();
+    }
+    setBusy(false);
+  }
   async function createInvite(e: FormEvent) {
     e.preventDefault(); setBusy(true); setNotice('');
     const { data, error } = await supabase.rpc('create_trip_invite', { p_trip: trip.id, p_email: inviteEmail.trim().toLowerCase() });
@@ -238,7 +254,7 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
   return <section className="workspace">
     <button className="text-button back" onClick={onBack}>← All trips</button>
     <div className="workspace-heading"><p className="eyebrow">ROAMORA TRIP WORKSPACE</p><h1>{trip.name}</h1>
-      <p>{trip.starts_on ? dateLabel(trip.starts_on) : 'Dates to be decided'}{trip.ends_on ? ' — ' + dateLabel(trip.ends_on) : ''} · {trip.base_currency} · {members.length} traveller(s)</p></div>
+      <p>{trip.starts_on ? dateLabel(trip.starts_on) : 'Dates to be decided'}{trip.ends_on ? ' — ' + dateLabel(trip.ends_on) : ''} · {trip.base_currency} · {activeMembers.length} traveller(s)</p></div>
     <nav className="trip-tabs" aria-label="Trip sections">
       {(['overview','expenses','members','itinerary','bookings','checklist','settlements','analytics'] as Tab[]).map(t =>
         <button type="button" key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => { setTab(t); setNotice(''); }}>{t === 'members' ? 'Friends' : t[0].toUpperCase() + t.slice(1)}</button>)}
@@ -258,7 +274,7 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
           <p>{fmt(spent+myShares,trip.base_currency)} of {fmt(budget,trip.base_currency)} budget used</p></div>}
       </section>
       <section className="panel" style={{marginTop:18}}><h2>At a glance</h2>
-        <p>{expenses.length} recorded expenses · {activities.length} planned activities · {members.length} travellers</p>
+        <p>{expenses.length} recorded expenses · {activities.length} planned activities · {activeMembers.length} travellers</p>
         <div className="button-row"><button onClick={() => setTab('expenses')}>Manage expenses</button><button onClick={() => setTab('itinerary')}>Plan itinerary</button></div></section>
     </>}
     {tab === 'expenses' && <>
@@ -266,11 +282,11 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
         <label htmlFor="exp-title">Description</label><input id="exp-title" required maxLength={200} placeholder="Hotel, taxi, dinner…" value={expenseTitle} onChange={e => setExpenseTitle(e.target.value)}/>
         <div className="two"><div><label htmlFor="exp-amount">Amount ({trip.base_currency})</label><input id="exp-amount" required inputMode="decimal" placeholder="0.00" value={expenseAmount} onChange={e => setExpenseAmount(e.target.value)}/></div>
           <div><label htmlFor="exp-date">Date</label><input id="exp-date" type="date" required value={expenseDate} onChange={e => setExpenseDate(e.target.value)}/></div></div>
-        <label htmlFor="expense-kind">Who can see this?</label><select id="expense-kind" value={expenseType} onChange={e => {setExpenseType(e.target.value as 'private' | 'shared');setSelected(members.map(m=>m.user_id));}}>
+        <label htmlFor="expense-kind">Who can see this?</label><select id="expense-kind" value={expenseType} onChange={e => {setExpenseType(e.target.value as 'private' | 'shared');setSelected(activeMembers.map(m=>m.user_id));}}>
           <option value="private">Private — only me</option><option value="shared">Shared — trip members</option></select>
         {expenseType === 'shared' && <><label htmlFor="paid-by">Paid by</label><select id="paid-by" value={payer} onChange={e => setPayer(e.target.value)}>
-          {members.map(m => <option key={m.user_id} value={m.user_id}>{label(m.user_id)}</option>)}</select>
-          <fieldset><legend>Split equally with</legend>{members.map(m => <label className="check-row" key={m.user_id}><input type="checkbox" checked={selected.includes(m.user_id)} onChange={e => setSelected(old => e.target.checked ? [...old,m.user_id] : old.filter(id=>id!==m.user_id))}/>{label(m.user_id)}</label>)}</fieldset>
+          {activeMembers.map(m => <option key={m.user_id} value={m.user_id}>{label(m.user_id)}</option>)}</select>
+          <fieldset><legend>Split equally with</legend>{activeMembers.map(m => <label className="check-row" key={m.user_id}><input type="checkbox" checked={selected.includes(m.user_id)} onChange={e => setSelected(old => e.target.checked ? [...old,m.user_id] : old.filter(id=>id!==m.user_id))}/>{label(m.user_id)}</label>)}</fieldset>
           <label htmlFor="split-mode">Split method</label><select id="split-mode" value={splitMode} onChange={e=>setSplitMode(e.target.value as 'equal'|'custom')}>
             <option value="equal">Equally</option><option value="custom">Custom exact amounts</option></select>
           {splitMode==='custom' && selected.map(id=><div key={id}><label htmlFor={'share-'+id}>{label(id)} share ({trip.base_currency})</label>
@@ -286,7 +302,17 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
     {tab === 'members' && <>
       <section className="panel"><h2>Travellers</h2><p>Trip members can view the itinerary and shared expenses. Your personal expenses remain private.</p>
         <form onSubmit={saveNickname}><label htmlFor="traveller-nick">Your display name for this trip</label><input id="traveller-nick" maxLength={80} value={nickname} onChange={e=>setNickname(e.target.value)} placeholder="Your name"/><button disabled={busy}>Save display name</button></form>
-        {members.map(m=><div className="expense-row" key={m.user_id}><div><strong>{label(m.user_id)}</strong><small>{m.role}</small></div></div>)}
+        {activeMembers.map(m=><div className="expense-row" key={m.user_id}>
+          <div><strong>{label(m.user_id)}</strong><small>{m.role}</small></div>
+          {m.role==='member' && activeMembers.some(owner=>owner.user_id===userId&&owner.role==='owner') &&
+            <button type="button" className="compact-btn" disabled={busy} onClick={()=>setRemovalTarget(m.user_id)}>Remove</button>}
+        </div>)}
+        {removalTarget && <div className="removal-confirmation" role="group" aria-label="Confirm traveller removal">
+          <strong>Remove {label(removalTarget)}?</strong>
+          <p>They will lose access to this trip. Existing financial records will not be deleted. Removal is blocked if they have participated in shared expenses or settlements.</p>
+          <div className="button-row"><button type="button" disabled={busy} onClick={()=>void removeTraveller(removalTarget)}>Confirm removal</button>
+            <button type="button" className="compact-btn" onClick={()=>setRemovalTarget(null)}>Cancel</button></div>
+        </div>}
       </section>
       {members.some(m=>m.user_id===userId&&m.role==='owner') && <section className="panel" style={{marginTop:18}}><h2>Invite a friend</h2>
         <p>Generate a seven-day invitation addressed to a specific email. Your friend must log in with that address.</p>
@@ -338,9 +364,9 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
         <h3>Suggested payments</h3>
         {suggestedPayments.length ? suggestedPayments.map((p,i)=><div className="expense-row" key={i}><span>{label(p.from)} → {label(p.to)}</span><strong>{fmt(p.amount,trip.base_currency)}</strong></div>) : <p>Everyone is settled.</p>}
       </section>
-      {members.length>1 && <section className="panel" style={{marginTop:18}}><h2>Record a payment</h2><p>Only record payments you actually sent to another traveller.</p>
+      {activeMembers.length>1 && <section className="panel" style={{marginTop:18}}><h2>Record a payment</h2><p>Only record payments you actually sent to another traveller.</p>
         <form onSubmit={addSettlement}><label htmlFor="settle-to">Paid to</label><select id="settle-to" required value={settleTo} onChange={e=>setSettleTo(e.target.value)}>
-          <option value="">Choose a traveller</option>{members.filter(m=>m.user_id!==userId).map(m=><option key={m.user_id} value={m.user_id}>{label(m.user_id)}</option>)}</select>
+          <option value="">Choose a traveller</option>{activeMembers.filter(m=>m.user_id!==userId).map(m=><option key={m.user_id} value={m.user_id}>{label(m.user_id)}</option>)}</select>
           <label htmlFor="settle-amount">Amount ({trip.base_currency})</label><input id="settle-amount" required inputMode="decimal" value={settleAmount} onChange={e=>setSettleAmount(e.target.value)}/><button disabled={busy}>Record settlement</button>
         </form></section>}
       <section className="trips"><h2>Settlement history</h2>{settlements.length?<div className="expense-list">{settlements.map(s=><div className="expense-row" key={s.id}><div><strong>{label(s.from_user)} paid {label(s.to_user)}</strong><small>{dateLabel(s.settled_on)}</small></div><strong>{fmt(s.amount_minor,trip.base_currency)}</strong></div>)}</div>:<p className="empty">No payments recorded.</p>}</section>
