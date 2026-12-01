@@ -71,7 +71,7 @@ function App() {
     event.preventDefault(); setBusy(true); setMessage('');
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: window.location.origin }
+      options: { emailRedirectTo: window.location.origin + window.location.pathname + window.location.search }
     });
     setMessage(error ? error.message : 'Check your email for a sign-in link.');
     setBusy(false);
