@@ -1,124 +1,241 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 
 export type TravelTrip = {
-  id: string;
-  name: string;
-  base_currency: string;
-  starts_on: string | null;
-  ends_on: string | null;
-  created_at: string;
+  id: string; name: string; base_currency: string;
+  starts_on: string | null; ends_on: string | null; created_at: string;
 };
+type Member = { trip_id: string; user_id: string; role: string };
+type Expense = { id: string; title: string; amount_minor: number; currency: string; incurred_on: string; visibility: 'private' | 'shared'; created_by: string; paid_by: string };
+type Split = { expense_id: string; user_id: string; share_minor: number };
+type Settlement = { id: string; from_user: string; to_user: string; amount_minor: number; settled_on: string };
+type Activity = { id: string; created_by: string; title: string; activity_date: string; start_time: string | null; location: string; notes: string };
+type Tab = 'overview' | 'expenses' | 'members' | 'itinerary' | 'settlements';
 
-type Expense = {
-  id: string;
-  title: string;
-  amount_minor: number;
-  currency: string;
-  incurred_on: string;
-  visibility: 'private' | 'shared';
-  created_by: string;
-};
-
-function formatMoney(amountMinor: number, currency: string) {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(amountMinor / 100);
+const today = () => new Date().toLocaleDateString('en-CA');
+function fmt(minor: number, currency: string) {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(minor / 100);
 }
-
+function amountToMinor(s: string): number | null {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(s)) return null;
+  const [whole, cents = ''] = s.split('.');
+  const n = Number(whole) * 100 + Number(cents.padEnd(2, '0'));
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+function dateLabel(s: string) {
+  return new Date(s + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
 export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTrip; userId: string; onBack: () => void }) {
+  const [tab, setTab] = useState<Tab>('overview');
+  const [members, setMembers] = useState<Member[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [splits, setSplits] = useState<Split[]>([]);
+  const [settlements, setSettlements] = useState<Settlement[]>([]);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [budget, setBudget] = useState<number | null>(null);
+  const [budgetInput, setBudgetInput] = useState('');
+  const [expenseTitle, setExpenseTitle] = useState('');
+  const [expenseAmount, setExpenseAmount] = useState('');
+  const [expenseDate, setExpenseDate] = useState(today());
+  const [expenseType, setExpenseType] = useState<'private' | 'shared'>('private');
+  const [payer, setPayer] = useState(userId);
+  const [selected, setSelected] = useState<string[]>([userId]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteLink, setInviteLink] = useState('');
+  const [settleTo, setSettleTo] = useState('');
+  const [settleAmount, setSettleAmount] = useState('');
+  const [activityTitle, setActivityTitle] = useState('');
+  const [activityDate, setActivityDate] = useState(trip.starts_on || today());
+  const [activityTime, setActivityTime] = useState('');
+  const [activityLocation, setActivityLocation] = useState('');
+  const [activityNotes, setActivityNotes] = useState('');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
-  const [budget, setBudget] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
 
-  useEffect(() => {
-    let live = true;
-    setLoading(true);
-    setExpenses([]);
-    supabase.from('expenses')
-      .select('id,title,amount_minor,currency,incurred_on,visibility,created_by')
-      .eq('trip_id', trip.id)
-      .order('incurred_on', { ascending: false })
-      .then(({ data, error }) => {
-        if (!live) return;
-        if (error) setMessage(error.message);
-        else setExpenses(data ?? []);
-        setLoading(false);
-      });
-    return () => { live = false; };
-  }, [trip.id]);
+  const load = useCallback(async () => {
+    const [m, e, s, st, a, b] = await Promise.all([
+      supabase.from('trip_members').select('trip_id,user_id,role').eq('trip_id', trip.id),
+      supabase.from('expenses').select('id,title,amount_minor,currency,incurred_on,visibility,created_by,paid_by').eq('trip_id', trip.id).order('incurred_on', { ascending: false }),
+      supabase.from('expense_splits').select('expense_id,user_id,share_minor').eq('trip_id', trip.id),
+      supabase.from('settlements').select('id,from_user,to_user,amount_minor,settled_on').eq('trip_id', trip.id).order('settled_on', { ascending: false }),
+      supabase.from('itinerary_items').select('id,created_by,title,activity_date,start_time,location,notes').eq('trip_id', trip.id).order('activity_date').order('start_time'),
+      supabase.from('budgets').select('amount_minor').eq('trip_id', trip.id).eq('user_id', userId).maybeSingle()
+    ]);
+    const error = [m.error,e.error,s.error,st.error,a.error,b.error].find(Boolean);
+    if (error) setNotice(error.message);
+    else {
+      setMembers(m.data ?? []); setExpenses(e.data ?? []); setSplits(s.data ?? []);
+      setSettlements(st.data ?? []); setActivities(a.data ?? []);
+      setBudget(b.data?.amount_minor ?? null);
+      setBudgetInput(b.data ? String(b.data.amount_minor / 100) : '');
+      setSelected(prev => (m.data ?? []).filter(x => prev.includes(x.user_id)).map(x => x.user_id));
+    }
+    setLoading(false);
+  }, [trip.id, userId]);
+  useEffect(() => { void load(); }, [load]);
+
+  const label = (id: string) => id === userId ? 'You' : 'Traveller ' + id.slice(0, 6);
+  const mine = expenses.filter(e => e.visibility === 'private' && e.created_by === userId);
+  const shared = expenses.filter(e => e.visibility === 'shared');
+  const spent = mine.reduce((sum, e) => sum + e.amount_minor, 0);
+  const sharedTotal = shared.reduce((sum, e) => sum + e.amount_minor, 0);
+  const myShares = splits.filter(s => s.user_id === userId && shared.some(e => e.id === s.expense_id)).reduce((sum, s) => sum + s.share_minor, 0);
+  const net = useMemo(() => {
+    const totals: Record<string, number> = Object.fromEntries(members.map(m => [m.user_id, 0]));
+    for (const e of shared) if (e.paid_by in totals) totals[e.paid_by] += e.amount_minor;
+    for (const s of splits) if (s.user_id in totals && shared.some(e => e.id === s.expense_id)) totals[s.user_id] -= s.share_minor;
+    for (const s of settlements) {
+      if (s.from_user in totals) totals[s.from_user] += s.amount_minor;
+      if (s.to_user in totals) totals[s.to_user] -= s.amount_minor;
+    }
+    return totals;
+  }, [members, shared, splits, settlements]);
+  const myNet = net[userId] || 0;
 
   async function addExpense(e: FormEvent) {
     e.preventDefault();
-    setMessage('');
-    if (!title.trim() || !/^\d+(\.\d{1,2})?$/.test(amount)) {
-      setMessage('Enter a valid description and a positive amount with up to 2 decimals.');
-      return;
-    }
-    const minor = Math.round(Number(amount) * 100);
-    if (!Number.isSafeInteger(minor) || minor <= 0) {
-      setMessage('Expense amount must be greater than zero.');
-      return;
-    }
-    setSaving(true);
-    const { data, error } = await supabase.from('expenses').insert({
-      trip_id: trip.id,
-      created_by: userId,
-      paid_by: userId,
-      title: title.trim(),
-      amount_minor: minor,
-      currency: trip.base_currency,
-      incurred_on: date,
-      visibility: 'private'
-    }).select('id,title,amount_minor,currency,incurred_on,visibility,created_by').single();
-    if (error) setMessage(error.message);
-    else if (data) {
-      setExpenses(old => [data, ...old].sort((a, b) => b.incurred_on.localeCompare(a.incurred_on)));
-      setTitle('');
-      setAmount('');
-      setMessage('Private expense saved.');
-    }
-    setSaving(false);
+    const minor = amountToMinor(expenseAmount);
+    if (!minor || !expenseTitle.trim()) { setNotice('Enter a valid title and positive amount (up to two decimals).'); return; }
+    if (expenseType === 'shared' && !selected.length) { setNotice('Choose at least one traveller to split with.'); return; }
+    setBusy(true); setNotice('');
+    const result = expenseType === 'private'
+      ? await supabase.from('expenses').insert({ trip_id: trip.id, created_by: userId, paid_by: userId, title: expenseTitle.trim(), amount_minor: minor, currency: trip.base_currency, incurred_on: expenseDate, visibility: 'private' })
+      : await supabase.rpc('add_shared_expense', { p_trip: trip.id, p_title: expenseTitle.trim(), p_amount_minor: minor, p_paid_by: payer, p_participants: selected, p_date: expenseDate });
+    if (result.error) setNotice(result.error.message);
+    else { setExpenseTitle(''); setExpenseAmount(''); setNotice('Expense saved.'); await load(); }
+    setBusy(false);
   }
 
-  const privateExpenses = expenses.filter(e => e.visibility === 'private' && e.created_by === userId);
-  const totalMinor = privateExpenses.reduce((sum, expense) => sum + expense.amount_minor, 0);
-  const budgetMinor = budget && /^\d+(\.\d{1,2})?$/.test(budget) ? Math.round(Number(budget) * 100) : null;
+  async function createInvite(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setNotice('');
+    const { data, error } = await supabase.rpc('create_trip_invite', { p_trip: trip.id, p_email: inviteEmail.trim().toLowerCase() });
+    if (error) setNotice(error.message);
+    else { setInviteLink(window.location.origin + '/?invite=' + data); setNotice('Invitation link created. Send it only to the email address you invited.'); }
+    setBusy(false);
+  }
+  async function saveBudget(e: FormEvent) {
+    e.preventDefault();
+    const minor = budgetInput === '0' || budgetInput === '0.00' ? 0 : amountToMinor(budgetInput);
+    if (minor === null) { setNotice('Enter a valid budget amount.'); return; }
+    setBusy(true); setNotice('');
+    const { error } = await supabase.from('budgets').upsert({ trip_id: trip.id, user_id: userId, amount_minor: minor, currency: trip.base_currency, updated_at: new Date().toISOString() }, { onConflict: 'trip_id,user_id' });
+    if (error) setNotice(error.message);
+    else { setBudget(minor); setNotice('Budget saved.'); }
+    setBusy(false);
+  }
+  async function addActivity(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setNotice('');
+    const { error } = await supabase.from('itinerary_items').insert({
+      trip_id: trip.id, created_by: userId, title: activityTitle.trim(), activity_date: activityDate,
+      start_time: activityTime || null, location: activityLocation.trim(), notes: activityNotes.trim()
+    });
+    if (error) setNotice(error.message);
+    else { setActivityTitle(''); setActivityTime(''); setActivityLocation(''); setActivityNotes(''); setNotice('Activity added.'); await load(); }
+    setBusy(false);
+  }
+  async function deleteActivity(id: string) {
+    setBusy(true); setNotice('');
+    const { error } = await supabase.from('itinerary_items').delete().eq('id', id).eq('trip_id', trip.id);
+    if (error) setNotice(error.message); else await load();
+    setBusy(false);
+  }
+  async function addSettlement(e: FormEvent) {
+    e.preventDefault(); const minor = amountToMinor(settleAmount);
+    if (!minor || !settleTo || settleTo === userId) { setNotice('Choose a traveller and enter a positive settlement amount.'); return; }
+    setBusy(true); setNotice('');
+    const { error } = await supabase.from('settlements').insert({ trip_id: trip.id, from_user: userId, to_user: settleTo, amount_minor: minor, currency: trip.base_currency, settled_on: today() });
+    if (error) setNotice(error.message); else { setSettleAmount(''); setNotice('Payment recorded.'); await load(); }
+    setBusy(false);
+  }
+  function exportCsv() {
+    const rows = [['date','title','visibility','paid_by','currency','amount_minor'], ...expenses.map(e => [e.incurred_on,e.title,e.visibility,e.paid_by,e.currency,String(e.amount_minor)])];
+    const csv = rows.map(r => r.map(v => '"' + String(v).replace(/"/g,'""') + '"').join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'roamora-expenses.csv'; a.click();
+    URL.revokeObjectURL(url);
+  }
 
   return <section className="workspace">
-    <button className="text-button back" type="button" onClick={onBack}>← All trips</button>
-    <div className="workspace-heading"><span className="eyebrow">YOUR TRIP WORKSPACE</span><h1>{trip.name}</h1>
-      <p>{trip.starts_on || 'Dates to be decided'}{trip.ends_on ? ' — ' + trip.ends_on : ''} · {trip.base_currency}</p>
-    </div>
-    <div className="workspace-stats">
-      <div className="metric"><span>My recorded expenses</span><strong>{formatMoney(totalMinor, trip.base_currency)}</strong></div>
-      <div className="metric"><span>Personal expense entries</span><strong>{privateExpenses.length}</strong></div>
-    </div>
-    <section className="panel">
-      <div className="section-heading"><h2>Personal expenses</h2><span>Only you can see these</span></div>
-      <p>Your first expense tracker. Shared splitting and multi-currency conversion will be added separately.</p>
-      <form onSubmit={addExpense}>
-        <label htmlFor="expense-title">What did you spend on?</label>
-        <input id="expense-title" maxLength={200} required placeholder="Hotel booking, taxi, coffee…" value={title} onChange={e => setTitle(e.target.value)}/>
-        <div className="two"><div><label htmlFor="expense-amount">Amount ({trip.base_currency})</label>
-          <input id="expense-amount" inputMode="decimal" type="text" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00" required/></div>
-          <div><label htmlFor="expense-date">Date</label>
-            <input id="expense-date" type="date" required value={date} onChange={e => setDate(e.target.value)}/></div></div>
-        <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save private expense'}</button>
-      </form>
-    </section>
-    <section className="trips">
-      <div className="section-heading"><h2>My expense history</h2><span>{privateExpenses.length} entries</span></div>
-      {loading ? <p>Loading expenses…</p> : privateExpenses.length ?
-        <div className="expense-list">{privateExpenses.map(expense => <div className="expense-row" key={expense.id}>
-          <div><strong>{expense.title}</strong><small>{expense.incurred_on} · Private</small></div>
-          <strong>{formatMoney(expense.amount_minor, expense.currency)}</strong>
-        </div>)}</div> : <p className="empty">No expenses yet. Add your first expense above.</p>}
-    </section>
-    {message && <p className="feedback" role="status">{message}</p>}
-    <p className="workspace-footnote">Your data is stored in Supabase. Trip budgets, group expenses and settlements are coming next.</p>
+    <button className="text-button back" onClick={onBack}>← All trips</button>
+    <div className="workspace-heading"><p className="eyebrow">ROAMORA TRIP WORKSPACE</p><h1>{trip.name}</h1>
+      <p>{trip.starts_on ? dateLabel(trip.starts_on) : 'Dates to be decided'}{trip.ends_on ? ' — ' + dateLabel(trip.ends_on) : ''} · {trip.base_currency} · {members.length} traveller(s)</p></div>
+    <nav className="trip-tabs" aria-label="Trip sections">
+      {(['overview','expenses','members','itinerary','settlements'] as Tab[]).map(t =>
+        <button type="button" key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => { setTab(t); setNotice(''); }}>{t === 'members' ? 'Friends' : t[0].toUpperCase() + t.slice(1)}</button>)}
+    </nav>
+    {loading && <p role="status">Loading your trip…</p>}
+    {tab === 'overview' && <>
+      <div className="workspace-stats">
+        <div className="metric"><span>My private expenses</span><strong>{fmt(spent,trip.base_currency)}</strong></div>
+        <div className="metric"><span>My shared expense share</span><strong>{fmt(myShares,trip.base_currency)}</strong></div>
+        <div className="metric"><span>Group spending</span><strong>{fmt(sharedTotal,trip.base_currency)}</strong></div>
+        <div className="metric"><span>My balance</span><strong>{myNet === 0 ? 'Settled' : (myNet > 0 ? 'Owed ' : 'Owe ') + fmt(Math.abs(myNet),trip.base_currency)}</strong></div>
+      </div>
+      <section className="panel"><h2>Personal budget</h2><p>Only you can see your budget. Your spending includes private expenses and your share of group expenses.</p>
+        <form onSubmit={saveBudget}><label htmlFor="budget">Budget ({trip.base_currency})</label><input id="budget" value={budgetInput} onChange={e => setBudgetInput(e.target.value)} inputMode="decimal" placeholder="Enter your budget" required />
+          <button disabled={busy}>Save budget</button></form>
+        {budget !== null && <div className="budget-progress"><progress max={Math.max(budget,1)} value={Math.min(budget,spent+myShares)} />
+          <p>{fmt(spent+myShares,trip.base_currency)} of {fmt(budget,trip.base_currency)} budget used</p></div>}
+      </section>
+      <section className="panel" style={{marginTop:18}}><h2>At a glance</h2>
+        <p>{expenses.length} recorded expenses · {activities.length} planned activities · {members.length} travellers</p>
+        <div className="button-row"><button onClick={() => setTab('expenses')}>Manage expenses</button><button onClick={() => setTab('itinerary')}>Plan itinerary</button></div></section>
+    </>}
+    {tab === 'expenses' && <>
+      <section className="panel"><h2>Add an expense</h2><form onSubmit={addExpense}>
+        <label htmlFor="exp-title">Description</label><input id="exp-title" required maxLength={200} placeholder="Hotel, taxi, dinner…" value={expenseTitle} onChange={e => setExpenseTitle(e.target.value)}/>
+        <div className="two"><div><label htmlFor="exp-amount">Amount ({trip.base_currency})</label><input id="exp-amount" required inputMode="decimal" placeholder="0.00" value={expenseAmount} onChange={e => setExpenseAmount(e.target.value)}/></div>
+          <div><label htmlFor="exp-date">Date</label><input id="exp-date" type="date" required value={expenseDate} onChange={e => setExpenseDate(e.target.value)}/></div></div>
+        <label htmlFor="expense-kind">Who can see this?</label><select id="expense-kind" value={expenseType} onChange={e => {setExpenseType(e.target.value as 'private' | 'shared');setSelected(members.map(m=>m.user_id));}}>
+          <option value="private">Private — only me</option><option value="shared">Shared — trip members</option></select>
+        {expenseType === 'shared' && <><label htmlFor="paid-by">Paid by</label><select id="paid-by" value={payer} onChange={e => setPayer(e.target.value)}>
+          {members.map(m => <option key={m.user_id} value={m.user_id}>{label(m.user_id)}</option>)}</select>
+          <fieldset><legend>Split equally with</legend>{members.map(m => <label className="check-row" key={m.user_id}><input type="checkbox" checked={selected.includes(m.user_id)} onChange={e => setSelected(old => e.target.checked ? [...old,m.user_id] : old.filter(id=>id!==m.user_id))}/>{label(m.user_id)}</label>)}</fieldset>
+          <p className="hint">Every selected traveller receives an equal share; rounding is handled in the database.</p></>}
+        <button disabled={busy}>{busy ? 'Saving…' : 'Save expense'}</button>
+      </form></section>
+      <section className="trips"><div className="section-heading"><h2>Expense history</h2><button onClick={exportCsv} className="compact-btn">Export CSV</button></div>
+        {expenses.length ? <div className="expense-list">{expenses.map(e => <div className="expense-row" key={e.id}>
+          <div><strong>{e.title}</strong><small>{dateLabel(e.incurred_on)} · {e.visibility === 'private' ? 'Private' : 'Shared'} · Paid by {label(e.paid_by)}</small></div><strong>{fmt(e.amount_minor,e.currency)}</strong>
+        </div>)}</div> : <p className="empty">No expenses recorded yet.</p>}</section>
+    </>}
+    {tab === 'members' && <>
+      <section className="panel"><h2>Travellers</h2><p>Trip members can view the itinerary and shared expenses. Your personal expenses remain private.</p>
+        {members.map(m=><div className="expense-row" key={m.user_id}><div><strong>{label(m.user_id)}</strong><small>{m.role}</small></div></div>)}
+      </section>
+      {members.some(m=>m.user_id===userId&&m.role==='owner') && <section className="panel" style={{marginTop:18}}><h2>Invite a friend</h2>
+        <p>Generate a seven-day invitation addressed to a specific email. Your friend must log in with that address.</p>
+        <form onSubmit={createInvite}><label htmlFor="invite-email">Friend's email</label><input id="invite-email" type="email" required value={inviteEmail} onChange={e => setInviteEmail(e.target.value)}/><button disabled={busy}>Create invitation link</button></form>
+        {inviteLink && <div className="invite-result"><input aria-label="Invitation link" readOnly value={inviteLink}/><button type="button" onClick={() => void navigator.clipboard.writeText(inviteLink)}>Copy link</button></div>}
+      </section>}
+    </>}
+    {tab === 'itinerary' && <>
+      <section className="panel"><h2>Plan your day</h2><form onSubmit={addActivity}>
+        <label htmlFor="act-title">Activity</label><input id="act-title" required maxLength={200} placeholder="Visit the old town…" value={activityTitle} onChange={e=>setActivityTitle(e.target.value)}/>
+        <div className="two"><div><label htmlFor="act-date">Date</label><input id="act-date" type="date" required value={activityDate} onChange={e=>setActivityDate(e.target.value)}/></div>
+          <div><label htmlFor="act-time">Time (optional)</label><input id="act-time" type="time" value={activityTime} onChange={e=>setActivityTime(e.target.value)}/></div></div>
+        <label htmlFor="act-location">Location (optional)</label><input id="act-location" value={activityLocation} onChange={e=>setActivityLocation(e.target.value)}/>
+        <label htmlFor="act-notes">Notes</label><textarea id="act-notes" rows={3} value={activityNotes} onChange={e=>setActivityNotes(e.target.value)}/>
+        <button disabled={busy}>Add activity</button>
+      </form></section>
+      <section className="trips"><h2>Itinerary</h2>{activities.length ? <div className="expense-list">{activities.map(a=><article className="expense-row" key={a.id}>
+        <div><strong>{dateLabel(a.activity_date)}{a.start_time ? ' · '+a.start_time.slice(0,5) : ''} — {a.title}</strong><small>{a.location}{a.notes ? ' · '+a.notes : ''}</small></div>
+        {a.created_by===userId&&<button className="compact-btn" disabled={busy} onClick={()=>void deleteActivity(a.id)}>Remove</button>}
+      </article>)}</div>:<p className="empty">Your itinerary is ready for its first activity.</p>}</section>
+    </>}
+    {tab === 'settlements' && <>
+      <section className="panel"><h2>Group balances</h2><p>Positive amounts mean the group owes that traveller. Negative amounts mean they owe the group. Only shared expenses count here.</p>
+        {members.map(m => <div className="expense-row" key={m.user_id}><strong>{label(m.user_id)}</strong><strong>{net[m.user_id]===0 ? 'Settled' : (net[m.user_id]>0?'Gets back ':'Owes ')+fmt(Math.abs(net[m.user_id]||0),trip.base_currency)}</strong></div>)}
+      </section>
+      {members.length>1 && <section className="panel" style={{marginTop:18}}><h2>Record a payment</h2><p>Only record payments you actually sent to another traveller.</p>
+        <form onSubmit={addSettlement}><label htmlFor="settle-to">Paid to</label><select id="settle-to" required value={settleTo} onChange={e=>setSettleTo(e.target.value)}>
+          <option value="">Choose a traveller</option>{members.filter(m=>m.user_id!==userId).map(m=><option key={m.user_id} value={m.user_id}>{label(m.user_id)}</option>)}</select>
+          <label htmlFor="settle-amount">Amount ({trip.base_currency})</label><input id="settle-amount" required inputMode="decimal" value={settleAmount} onChange={e=>setSettleAmount(e.target.value)}/><button disabled={busy}>Record settlement</button>
+        </form></section>}
+      <section className="trips"><h2>Settlement history</h2>{settlements.length?<div className="expense-list">{settlements.map(s=><div className="expense-row" key={s.id}><div><strong>{label(s.from_user)} paid {label(s.to_user)}</strong><small>{dateLabel(s.settled_on)}</small></div><strong>{fmt(s.amount_minor,trip.base_currency)}</strong></div>)}</div>:<p className="empty">No payments recorded.</p>}</section>
+    </>}
+    {notice && <p className="feedback" role="status">{notice}</p>}
   </section>;
 }
