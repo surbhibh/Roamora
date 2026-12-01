@@ -48,6 +48,7 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
   const [checklistVisibility, setChecklistVisibility] = useState<'private'|'shared'>('shared');
   const [budget, setBudget] = useState<number | null>(null);
   const [budgetInput, setBudgetInput] = useState('');
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [expenseTitle, setExpenseTitle] = useState('');
   const [expenseAmount, setExpenseAmount] = useState('');
   const [expenseDate, setExpenseDate] = useState(today());
@@ -139,14 +140,58 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
     return Object.entries(daily).sort(([a],[b])=>a.localeCompare(b));
   },[expenses,userId]);
 
+  function startEditingExpense(expense: Expense) {
+    if (expense.created_by!==userId) return;
+    setEditingExpenseId(expense.id);
+    setExpenseTitle(expense.title);
+    setExpenseAmount(String(expense.amount_minor / 100));
+    setExpenseDate(expense.incurred_on);
+    setExpenseType(expense.visibility);
+    setPayer(expense.paid_by);
+    const existingSplits = splits.filter(split => split.expense_id===expense.id);
+    setSelected(existingSplits.map(split => split.user_id));
+    setCustomShares(Object.fromEntries(existingSplits.map(split => [split.user_id, String(split.share_minor / 100)])));
+    setSplitMode('custom');
+    setNotice('Editing your expense. Changes to shared expenses will recalculate balances for everyone.');
+    setTab('expenses');
+    document.getElementById('exp-title')?.focus();
+  }
+  function cancelEditingExpense() {
+    setEditingExpenseId(null);
+    setExpenseTitle(''); setExpenseAmount(''); setExpenseDate(today());
+    setExpenseType('private'); setPayer(userId); setSelected([userId]); setCustomShares({});
+    setSplitMode('equal');
+  }
   async function addExpense(e: FormEvent) {
     e.preventDefault();
     const minor = amountToMinor(expenseAmount);
     if (!minor || !expenseTitle.trim()) { setNotice('Enter a valid title and positive amount (up to two decimals).'); return; }
     if (expenseType === 'shared' && !selected.length) { setNotice('Choose at least one traveller to split with.'); return; }
+    const existing = editingExpenseId ? expenses.find(item=>item.id===editingExpenseId) : null;
+    if (editingExpenseId && (!existing || existing.created_by!==userId || existing.visibility!==expenseType)) {
+      setNotice('You can only edit your own expense without changing its privacy type.'); return;
+    }
     setBusy(true); setNotice('');
     let result;
-    if (expenseType === 'private') {
+    if (editingExpenseId) {
+      let shares: number[] | null = null;
+      if (expenseType === 'shared' && splitMode === 'custom') {
+        const amounts = selected.map(id => {
+          const value = customShares[id];
+          return value === '0' || value === '0.00' ? 0 : amountToMinor(value || '');
+        });
+        if (amounts.some(value => value===null) || amounts.reduce<number>((total,value)=>total+(value??0),0)!==minor) {
+          setNotice('Custom shares must add up exactly to the expense total.'); setBusy(false); return;
+        }
+        shares = amounts as number[];
+      }
+      result = await supabase.rpc('edit_own_expense', {
+        p_expense: editingExpenseId, p_title:expenseTitle.trim(),p_amount_minor:minor,
+        p_paid_by:expenseType==='private'?userId:payer,
+        p_participants:expenseType==='private'?[]:selected,
+        p_shares:shares,p_date:expenseDate
+      });
+    } else if (expenseType === 'private') {
       result = await supabase.from('expenses').insert({ trip_id: trip.id, created_by: userId, paid_by: userId, title: expenseTitle.trim(), amount_minor: minor, currency: trip.base_currency, incurred_on: expenseDate, visibility: 'private' });
     } else if (splitMode === 'custom') {
       const shares = selected.map(id => {
@@ -161,7 +206,12 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
       result = await supabase.rpc('add_shared_expense', { p_trip: trip.id, p_title: expenseTitle.trim(), p_amount_minor: minor, p_paid_by: payer, p_participants: selected, p_date: expenseDate });
     }
     if (result.error) setNotice(result.error.message);
-    else { setExpenseTitle(''); setExpenseAmount(''); setNotice('Expense saved.'); await load(); }
+    else {
+      const action = editingExpenseId ? 'updated' : 'saved';
+      cancelEditingExpense();
+      await load();
+      setNotice('Expense '+action+'.');
+    }
     setBusy(false);
   }
 
@@ -278,11 +328,13 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
         <div className="button-row"><button onClick={() => setTab('expenses')}>Manage expenses</button><button onClick={() => setTab('itinerary')}>Plan itinerary</button></div></section>
     </>}
     {tab === 'expenses' && <>
-      <section className="panel"><h2>Add an expense</h2><form onSubmit={addExpense}>
+      <section className="panel"><h2>{editingExpenseId ? 'Edit your expense' : 'Add an expense'}</h2>
+        {editingExpenseId && <p>Only the creator can edit this entry. Shared changes immediately update the split calculations.</p>}
+        <form onSubmit={addExpense}>
         <label htmlFor="exp-title">Description</label><input id="exp-title" required maxLength={200} placeholder="Hotel, taxi, dinner…" value={expenseTitle} onChange={e => setExpenseTitle(e.target.value)}/>
         <div className="two"><div><label htmlFor="exp-amount">Amount ({trip.base_currency})</label><input id="exp-amount" required inputMode="decimal" placeholder="0.00" value={expenseAmount} onChange={e => setExpenseAmount(e.target.value)}/></div>
           <div><label htmlFor="exp-date">Date</label><input id="exp-date" type="date" required value={expenseDate} onChange={e => setExpenseDate(e.target.value)}/></div></div>
-        <label htmlFor="expense-kind">Who can see this?</label><select id="expense-kind" value={expenseType} onChange={e => {setExpenseType(e.target.value as 'private' | 'shared');setSelected(activeMembers.map(m=>m.user_id));}}>
+        <label htmlFor="expense-kind">Who can see this?</label><select id="expense-kind" value={expenseType} disabled={!!editingExpenseId} onChange={e => {setExpenseType(e.target.value as 'private' | 'shared');setSelected(activeMembers.map(m=>m.user_id));}}>
           <option value="private">Private — only me</option><option value="shared">Shared — trip members</option></select>
         {expenseType === 'shared' && <><label htmlFor="paid-by">Paid by</label><select id="paid-by" value={payer} onChange={e => setPayer(e.target.value)}>
           {activeMembers.map(m => <option key={m.user_id} value={m.user_id}>{label(m.user_id)}</option>)}</select>
@@ -292,11 +344,14 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
           {splitMode==='custom' && selected.map(id=><div key={id}><label htmlFor={'share-'+id}>{label(id)} share ({trip.base_currency})</label>
             <input id={'share-'+id} inputMode="decimal" placeholder="0.00" value={customShares[id]??''} onChange={e=>setCustomShares(old=>({...old,[id]:e.target.value}))}/></div>)}
           <p className="hint">{splitMode==='equal'?'Every selected traveller receives an equal share; rounding is handled in the database.':'Custom amounts must add up to the expense total exactly.'}</p></>}
-        <button disabled={busy}>{busy ? 'Saving…' : 'Save expense'}</button>
+        <div className="button-row"><button disabled={busy}>{busy ? 'Saving…' : editingExpenseId ? 'Save changes' : 'Save expense'}</button>
+        {editingExpenseId && <button type="button" className="compact-btn" disabled={busy} onClick={cancelEditingExpense}>Cancel edit</button>}</div>
       </form></section>
       <section className="trips"><div className="section-heading"><h2>Expense history</h2><button onClick={exportCsv} className="compact-btn">Export CSV</button></div>
         {expenses.length ? <div className="expense-list">{expenses.map(e => <div className="expense-row" key={e.id}>
-          <div><strong>{e.title}</strong><small>{dateLabel(e.incurred_on)} · {e.visibility === 'private' ? 'Private' : 'Shared'} · Paid by {label(e.paid_by)}</small></div><strong>{fmt(e.amount_minor,e.currency)}</strong>
+          <div><strong>{e.title}</strong><small>{dateLabel(e.incurred_on)} · {e.visibility === 'private' ? 'Private' : 'Shared'} · Paid by {label(e.paid_by)}</small></div>
+          <div className="expense-actions"><strong>{fmt(e.amount_minor,e.currency)}</strong>
+          {e.created_by===userId && <button type="button" className="compact-btn" onClick={()=>startEditingExpense(e)}>Edit</button>}</div>
         </div>)}</div> : <p className="empty">No expenses recorded yet.</p>}</section>
     </>}
     {tab === 'members' && <>
