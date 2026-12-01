@@ -14,3 +14,23 @@
 .expense-row small{display:block;margin-top:5px;color:#71857a}
 .workspace-footnote{color:#798b81;font-size:13px}
 @media(max-width:540px){.workspace-stats{grid-template-columns:1fr}.expense-row{align-items:flex-start}}
+
+.trip-tabs{display:flex;gap:8px;overflow-x:auto;padding-bottom:12px;margin:20px 0;scrollbar-width:thin}
+.trip-tabs .tab{flex-shrink:0;background:#fff;color:#214e45;border:1px solid #d7e0d5;border-radius:999px;padding:10px 16px;cursor:pointer;font-weight:600}
+.trip-tabs .tab.active{background:#214e45;color:white}
+.panel textarea{font:inherit;background:#fff;color:#214e45;border:1px solid #cfd8cf;border-radius:10px;padding:13px;min-width:0;width:100%;resize:vertical}
+.panel fieldset{border:1px solid #d7e0d5;border-radius:12px;padding:14px}
+.panel legend{font-size:13px;font-weight:700}
+.panel .check-row{display:flex;align-items:center;gap:10px;padding:8px 0;font-weight:400}
+.panel .check-row input{width:18px;height:18px;min-width:18px}
+.hint{font-size:12px;color:#6b8072}
+.invite-result{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.invite-result input{flex:1;min-width:180px}
+.invite-result button{margin:0!important}
+.budget-progress{margin-top:16px}
+.budget-progress progress{width:100%;accent-color:#214e45;height:14px}
+.button-row{display:flex;flex-wrap:wrap;gap:10px}
+.button-row button{margin-top:0}
+.compact-btn{background:#e3e9dc!important;color:#214e45!important;border:0!important;padding:10px 12px!important;font-size:12px!important;cursor:pointer;white-space:nowrap}
+.expense-row small{overflow-wrap:anywhere}
+@media(max-width:500px){.workspace-heading{padding:22px}.expense-row{flex-wrap:wrap}.invite-result{flex-direction:column}}
