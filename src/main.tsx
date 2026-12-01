@@ -2,9 +2,11 @@ import { FormEvent, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
+import TripWorkspace from './features/trips/TripWorkspace';
+import type { TravelTrip } from './features/trips/TripWorkspace';
 import './styles.css';
 
-type Trip = { id: string; name: string; base_currency: string; starts_on: string | null; ends_on: string | null; created_at: string };
+type Trip = TravelTrip;
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [initializing, setInitializing] = useState(true);
@@ -14,6 +16,7 @@ function App() {
   const [startsOn, setStartsOn] = useState('');
   const [endsOn, setEndsOn] = useState('');
   const [trips, setTrips] = useState<Trip[]>([]);
+  const [activeTripId, setActiveTripId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -30,7 +33,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!user) { setTrips([]); return; }
+    if (!user) { setTrips([]); setActiveTripId(null); return; }
     let active = true;
     supabase.from('trips').select('id,name,base_currency,starts_on,ends_on,created_at')
       .order('created_at', { ascending: false })
@@ -77,7 +80,7 @@ function App() {
           <input id="email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
           <button disabled={busy}>{busy ? 'Sending…' : 'Email me a sign-in link'}</button></form>
       </section> :
-      <>
+      activeTripId && trips.some(t => t.id === activeTripId) ? <TripWorkspace key={activeTripId} trip={trips.find(t => t.id === activeTripId)!} userId={user.id} onBack={() => setActiveTripId(null)} /> : <>
         <section className="panel"><div className="section-heading"><h2>Create a new trip</h2><span>✦ Your next chapter</span></div>
           <form onSubmit={addTrip}>
             <label htmlFor="name">Trip name</label>
@@ -90,9 +93,9 @@ function App() {
           </form>
         </section>
         <section className="trips"><div className="section-heading"><h2>Your trips</h2><span>{trips.length} adventures</span></div>
-          {trips.length ? <div className="cards">{trips.map(trip => <article key={trip.id}>
+          {trips.length ? <div className="cards">{trips.map(trip => <article key={trip.id} className="trip-card">
             <span className="eyebrow">TRAVEL WORKSPACE</span><h3>{trip.name}</h3>
-            <p>{trip.starts_on || 'Dates to be decided'}{trip.ends_on ? ' — ' + trip.ends_on : ''}</p><span className="chip">{trip.base_currency}</span>
+            <p>{trip.starts_on || 'Dates to be decided'}{trip.ends_on ? ' — ' + trip.ends_on : ''}</p><span className="chip">{trip.base_currency}</span><button type="button" className="open-trip" onClick={() => { setActiveTripId(trip.id); setMessage(''); }}>Open trip →</button>
           </article>)}</div> : <p className="empty">No trips yet. Your journey starts here.</p>}
         </section>
       </>}
