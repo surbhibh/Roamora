@@ -34,3 +34,7 @@
 .compact-btn{background:#e3e9dc!important;color:#214e45!important;border:0!important;padding:10px 12px!important;font-size:12px!important;cursor:pointer;white-space:nowrap}
 .expense-row small{overflow-wrap:anywhere}
 @media(max-width:500px){.workspace-heading{padding:22px}.expense-row{flex-wrap:wrap}.invite-result{flex-direction:column}}
+
+.removal-confirmation{border:1px solid #d4aaa0;background:#fff8f3;border-radius:14px;padding:18px;margin-top:18px}
+.removal-confirmation p{color:#75524a;font-size:14px;line-height:1.5}
+.removal-confirmation .button-row button:first-child{background:#9f3b32;color:white}
