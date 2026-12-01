@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
@@ -19,6 +19,7 @@ function App() {
   const [activeTripId, setActiveTripId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const acceptingInvite = useRef(false);
 
   useEffect(() => {
     let mounted = true;
@@ -43,6 +44,27 @@ function App() {
         else setTrips(data ?? []);
       });
     return () => { active = false; };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || acceptingInvite.current) return;
+    const token = new URLSearchParams(window.location.search).get('invite');
+    if (!token) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
+      setMessage('Invalid invitation link.'); return;
+    }
+    acceptingInvite.current = true;
+    void (async () => {
+      const { data: tripId, error } = await supabase.rpc('accept_trip_invite', { p_token: token });
+      if (error) { setMessage(error.message); acceptingInvite.current = false; return; }
+      window.history.replaceState(null, '', window.location.pathname);
+      const { data, error: loadError } = await supabase.from('trips')
+        .select('id,name,base_currency,starts_on,ends_on,created_at')
+        .order('created_at', { ascending: false });
+      if (loadError) setMessage(loadError.message);
+      else { setTrips(data ?? []); setActiveTripId(tripId); setMessage('Invitation accepted! Welcome to your trip.'); }
+      acceptingInvite.current = false;
+    })();
   }, [user]);
 
   async function signIn(event: FormEvent) {
