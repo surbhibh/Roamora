@@ -288,6 +288,13 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
     if(error)setNotice(error.message);else{setChecklistText('');setNotice('Checklist item saved.');await load();}
     setBusy(false);
   }
+  async function removeChecklistItem(item: Checklist) {
+    if (item.created_by!==userId || busy) return;
+    setBusy(true); setNotice('');
+    const {error}=await supabase.from('checklist_items').delete().eq('id',item.id).eq('trip_id',trip.id);
+    if(error) setNotice(error.message); else {setNotice('Checklist item removed.');await load();}
+    setBusy(false);
+  }
   async function toggleChecklist(item: Checklist) {
     const {error}=await supabase.from('checklist_items').update({completed:!item.completed}).eq('id',item.id).eq('trip_id',trip.id);
     if(error)setNotice(error.message);else await load();
@@ -404,14 +411,55 @@ export default function TripWorkspace({ trip, userId, onBack }: { trip: TravelTr
       </div>)}</div>:<p className="empty">No reservations saved yet.</p>}</section>
     </>}
     {tab === 'checklist' && <>
-      <section className="panel"><h2>Packing & essentials</h2>
-        <form onSubmit={addChecklistItem}><label htmlFor="checklist-text">Checklist item</label><input id="checklist-text" required maxLength={200} placeholder="Passport, gloves, charger…" value={checklistText} onChange={e=>setChecklistText(e.target.value)}/>
-          <label htmlFor="checklist-visibility">Visibility</label><select id="checklist-visibility" value={checklistVisibility} onChange={e=>setChecklistVisibility(e.target.value as 'private'|'shared')}>
-          <option value="shared">Shared with trip</option><option value="private">Private to me</option></select><button disabled={busy}>Add item</button></form>
+      <section className="checklist-workspace">
+        <div className="checklist-heading">
+          <div><p className="eyebrow">PREPARE FOR YOUR JOURNEY</p><h2>Packing checklist</h2>
+            <p>Everything you need, in one simple list.</p></div>
+          <div className="checklist-count" aria-label={checklist.filter(item=>item.completed).length+' of '+checklist.length+' items packed'}>
+            <strong>{checklist.filter(item=>item.completed).length}<span> / {checklist.length}</span></strong>
+            <small>packed</small>
+          </div>
+        </div>
+        <form className="checklist-add" onSubmit={addChecklistItem}>
+          <label htmlFor="checklist-text">Add an item</label>
+          <div className="checklist-add-line">
+            <input id="checklist-text" required maxLength={200} placeholder="e.g. Passport, warm jacket, charger" value={checklistText} onChange={e=>setChecklistText(e.target.value)}/>
+            <button disabled={busy || !checklistText.trim()} type="submit">+ Add item</button>
+          </div>
+          <div className="checklist-privacy">
+            <span>Who can see it?</span>
+            <select aria-label="Checklist item visibility" id="checklist-visibility" value={checklistVisibility} onChange={e=>setChecklistVisibility(e.target.value as 'private'|'shared')}>
+              <option value="shared">Everyone on trip</option><option value="private">Only me</option>
+            </select>
+          </div>
+        </form>
+        {checklist.length ? <>
+          <div className="checklist-section-title"><h3>Still to pack</h3><span>{checklist.filter(item=>!item.completed).length} remaining</span></div>
+          <div className="checklist-items">
+            {checklist.filter(item=>!item.completed).map(item=><div key={item.id} className="packing-item">
+              <label className="packing-item-main" htmlFor={'packing-'+item.id}>
+                <input id={'packing-'+item.id} type="checkbox" disabled={item.created_by!==userId || busy} checked={item.completed} onChange={()=>void toggleChecklist(item)}/>
+                <span className="packing-item-content"><strong>{item.label}</strong><small>{item.visibility==='private'?'Private · only you':'Shared with trip'}{item.created_by!==userId?' · Added by a friend':''}</small></span>
+              </label>
+              {item.created_by===userId&&<button className="packing-remove" disabled={busy} type="button" title="Remove item" aria-label={'Remove '+item.label} onClick={()=>void removeChecklistItem(item)}>Remove</button>}
+            </div>)}
+            {checklist.every(item=>item.completed) && <p className="checklist-empty">Everything is packed. You're ready to go!</p>}
+          </div>
+          {checklist.some(item=>item.completed) && <div className="checklist-completed">
+            <div className="checklist-section-title"><h3>Packed</h3><span>{checklist.filter(item=>item.completed).length} done</span></div>
+            <div className="checklist-items">
+              {checklist.filter(item=>item.completed).map(item=><div key={item.id} className="packing-item is-packed">
+                <label className="packing-item-main" htmlFor={'packing-'+item.id}>
+                  <input id={'packing-'+item.id} type="checkbox" disabled={item.created_by!==userId || busy} checked={item.completed} onChange={()=>void toggleChecklist(item)}/>
+                  <span className="packing-item-content"><strong>{item.label}</strong><small>{item.visibility==='private'?'Private · only you':'Shared with trip'}{item.created_by!==userId?' · Added by a friend':''}</small></span>
+                </label>
+                {item.created_by===userId&&<button className="packing-remove" disabled={busy} type="button" title="Remove item" aria-label={'Remove '+item.label} onClick={()=>void removeChecklistItem(item)}>Remove</button>}
+              </div>)}
+            </div>
+          </div>}
+        </> : <div className="checklist-empty-state"><span aria-hidden="true">✓</span><strong>Make room for the memories</strong>
+          <p>Add your first item above to start packing for {trip.name}.</p></div>}
       </section>
-      <section className="trips"><h2>Checklist</h2>{checklist.length?<div className="expense-list">{checklist.map(item=><label key={item.id} className="expense-row check-row">
-        <input type="checkbox" disabled={item.created_by!==userId} checked={item.completed} onChange={()=>void toggleChecklist(item)}/>
-        <span style={{flex:1,textDecoration:item.completed?'line-through':'none'}}>{item.label}<small>{item.visibility}</small></span></label>)}</div>:<p className="empty">Nothing on your checklist yet.</p>}</section>
     </>}
     {tab === 'settlements' && <>
       <section className="panel"><h2>Group balances</h2><p>Positive amounts mean the group owes that traveller. Negative amounts mean they owe the group. Only shared expenses count here.</p>
