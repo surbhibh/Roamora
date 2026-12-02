@@ -38,3 +38,11 @@
 .removal-confirmation{border:1px solid #d4aaa0;background:#fff8f3;border-radius:14px;padding:18px;margin-top:18px}
 .removal-confirmation p{color:#75524a;font-size:14px;line-height:1.5}
 .removal-confirmation .button-row button:first-child{background:#9f3b32;color:white}
+
+/* Keep the trip workspace compact; the spacious landing hero belongs on the dashboard only. */
+.workspace .back{margin-bottom:12px!important}
+.workspace-heading{padding:24px 28px;margin-bottom:14px;border-radius:20px}
+.workspace-heading h1{font-size:clamp(32px,5vw,44px);margin:6px 0 8px}
+.workspace-heading p:last-child{margin:0;line-height:1.5}
+.trip-tabs{margin:14px 0 18px}
+@media(max-width:540px){.workspace-heading{padding:20px}.workspace-heading h1{font-size:34px}}
