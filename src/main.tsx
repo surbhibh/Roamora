@@ -94,8 +94,8 @@ function App() {
     <header><strong>ROAMORA<span className="brand-dot">.</span></strong><span>Travel better, together.</span>
       {user && <button className="text-button" onClick={() => void supabase.auth.signOut()}>Sign out</button>}
     </header>
-    <section className="hero"><p className="eyebrow">YOUR JOURNEY STARTS HERE</p><h1>Where to next?</h1>
-      <p>One beautiful place for every adventure, whether you're travelling solo or together.</p></section>
+    {(!user || !activeTripId) && <section className="hero"><p className="eyebrow">YOUR JOURNEY STARTS HERE</p><h1>Where to next?</h1>
+      <p>One beautiful place for every adventure, whether you're travelling solo or together.</p></section>}
     {initializing ? <p role="status">Loading your workspace…</p> : !user ?
       <section className="panel"><h2>Welcome to Roamora</h2><p>Sign in securely with an email link. No password needed.</p>
         <form onSubmit={signIn}><label htmlFor="email">Email address</label>
