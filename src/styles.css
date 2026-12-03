@@ -124,3 +124,18 @@
 .auth-email-sent .auth-secondary{background:#fff!important;color:#214e45!important;border:1px solid #d1ddcf!important}
 .auth-error{padding:13px;background:#fff2ed;border:1px solid #efd0c3;border-radius:10px;color:#8e4734;font-size:13px;line-height:1.5}
 @media(max-width:760px){.auth-layout{grid-template-columns:1fr;gap:16px}.auth-intro{min-height:0;padding:30px}.auth-intro h1{font-size:47px;margin:12px 0}.auth-benefits{margin-top:12px}.auth-card{padding:24px;width:100%}}
+
+/* Password sign-in, recovery and account security */
+.auth-methods{display:flex;gap:8px;margin:18px 0 4px}
+.auth-methods button{flex:1;background:#f3f6f1!important;border:1px solid #dae4d8!important;border-radius:10px!important;color:#416354!important;font-size:13px!important;padding:10px!important;margin:0!important}
+.auth-methods button.selected{background:#214e45!important;color:white!important;border-color:#214e45!important}
+.auth-password-wrap{position:relative;display:flex;align-items:center}
+.auth-password-wrap input{padding-right:70px}
+.auth-password-wrap .auth-password-toggle{position:absolute;right:7px;top:50%;transform:translateY(-50%);margin:0!important;padding:7px!important;font-size:12px!important;background:transparent!important;color:#376457!important;border:0!important;font-weight:600}
+.auth-forgot{display:block;margin:11px 0 0 auto!important;background:transparent!important;border:0!important;color:#315f54!important;padding:7px 0!important;font-size:13px!important;text-decoration:underline}
+.password-settings{margin:25px 0 35px;max-width:600px}
+.password-settings .auth-note{margin:0}
+.password-settings .button-row button{margin:0!important}
+header .text-button{margin-left:0}
+header .text-button:first-of-type{margin-left:auto}
+@media(max-width:540px){header{gap:12px}header .text-button{font-size:12px;padding:5px}}
