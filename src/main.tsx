@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 import TripWorkspace from './features/trips/TripWorkspace';
+import AuthScreen from './features/auth/AuthScreen';
 import type { TravelTrip } from './features/trips/TripWorkspace';
 import './styles.css';
 
@@ -10,7 +11,7 @@ type Trip = TravelTrip;
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [initializing, setInitializing] = useState(true);
-  const [email, setEmail] = useState('');
+  const [signedOut, setSignedOut] = useState(false);
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState('INR');
   const [startsOn, setStartsOn] = useState('');
@@ -27,9 +28,10 @@ function App() {
       if (!mounted) return;
       if (error && error.name !== 'AuthSessionMissingError') setMessage(error.message);
       setUser(data.user ?? null);
+      if (data.user) setSignedOut(false);
       setInitializing(false);
     });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => { setUser(session?.user ?? null); if (session?.user) setSignedOut(false); });
     return () => { mounted = false; subscription.unsubscribe(); };
   }, []);
 
@@ -67,13 +69,15 @@ function App() {
     })();
   }, [user]);
 
-  async function signIn(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setMessage('');
-    const { error } = await supabase.auth.signInWithOtp({
-      email: email.trim(),
-      options: { emailRedirectTo: window.location.origin + window.location.pathname + window.location.search }
-    });
-    setMessage(error ? error.message : 'Check your email for a sign-in link.');
+  async function signOut() {
+    setBusy(true); setMessage('');
+    const {error}=await supabase.auth.signOut();
+    if (error) setMessage(error.message);
+    else {
+      setSignedOut(true);
+      setActiveTripId(null);
+      setTrips([]);
+    }
     setBusy(false);
   }
   async function addTrip(event: FormEvent) {
@@ -92,16 +96,12 @@ function App() {
 
   return <main>
     <header><strong>ROAMORA<span className="brand-dot">.</span></strong><span>Travel better, together.</span>
-      {user && <button className="text-button" onClick={() => void supabase.auth.signOut()}>Sign out</button>}
+      {user && <button className="text-button" disabled={busy} onClick={() => void signOut()}>Sign out</button>}
     </header>
-    {(!user || !activeTripId) && <section className="hero"><p className="eyebrow">YOUR JOURNEY STARTS HERE</p><h1>Where to next?</h1>
+    {user && !activeTripId && <section className="hero"><p className="eyebrow">YOUR JOURNEY STARTS HERE</p><h1>Where to next?</h1>
       <p>One beautiful place for every adventure, whether you're travelling solo or together.</p></section>}
     {initializing ? <p role="status">Loading your workspace…</p> : !user ?
-      <section className="panel"><h2>Welcome to Roamora</h2><p>Sign in securely with an email link. No password needed.</p>
-        <form onSubmit={signIn}><label htmlFor="email">Email address</label>
-          <input id="email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
-          <button disabled={busy}>{busy ? 'Sending…' : 'Email me a sign-in link'}</button></form>
-      </section> :
+      <AuthScreen signedOut={signedOut} /> :
       activeTripId && trips.some(t => t.id === activeTripId) ? <TripWorkspace key={activeTripId} trip={trips.find(t => t.id === activeTripId)!} userId={user.id} onBack={() => setActiveTripId(null)} /> : <>
         <section className="panel"><div className="section-heading"><h2>Create a new trip</h2><span>✦ Your next chapter</span></div>
           <form onSubmit={addTrip}>
@@ -122,7 +122,7 @@ function App() {
         </section>
       </>}
     {message && <p role="status" className="feedback">{message}</p>}
-    <footer>Thoughtfully made for journeys worth remembering. · v0.2</footer>
+    <footer>Thoughtfully made for journeys worth remembering. · v0.3</footer>
   </main>;
 }
 createRoot(document.getElementById('root')!).render(<App />);
