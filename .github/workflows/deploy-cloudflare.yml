@@ -44,6 +44,7 @@ jobs:
         env:
           VITE_SUPABASE_URL: https://clpwvfxnxvtqdhumtysk.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_GOOGLE_AUTH_ENABLED: ${{ vars.VITE_GOOGLE_AUTH_ENABLED || 'false' }}
 
       - name: Create Pages project only if missing
         env:
