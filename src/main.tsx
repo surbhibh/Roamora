@@ -110,7 +110,7 @@ function App() {
       <p>One beautiful place for every adventure, whether you're travelling solo or together.</p></section>}
     {initializing ? <p role="status">Loading your workspace…</p> : passwordRecovery && user ?
       <PasswordSettings recovery onDone={()=>{setPasswordRecovery(false);setShowPasswordSettings(false);}} /> :
-      !user ? <AuthScreen signedOut={signedOut} onPasswordRecovery={()=>{}} /> :
+      !user ? <AuthScreen signedOut={signedOut} /> :
       showPasswordSettings ? <PasswordSettings recovery={false} onDone={()=>setShowPasswordSettings(false)} /> :
       activeTripId && trips.some(t => t.id === activeTripId) ? <TripWorkspace key={activeTripId} trip={trips.find(t => t.id === activeTripId)!} userId={user.id} onBack={() => setActiveTripId(null)} /> : <>
         <section className="panel"><div className="section-heading"><h2>Create a new trip</h2><span>✦ Your next chapter</span></div>
