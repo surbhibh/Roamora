@@ -9,7 +9,7 @@ function callbackUrl() {
 }
 const passwordIsValid = (value: string) => value.length >= 12 && value.length <= 72;
 
-export default function AuthScreen({ signedOut, onPasswordRecovery }: { signedOut: boolean; onPasswordRecovery: () => void }) {
+export default function AuthScreen({ signedOut }: { signedOut: boolean }) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [method, setMethod] = useState<LoginMethod>('password');
   const [email, setEmail] = useState('');
@@ -69,7 +69,7 @@ export default function AuthScreen({ signedOut, onPasswordRecovery }: { signedOu
     setBusy(true);setError('');
     const {error:requestError}=await supabase.auth.resetPasswordForEmail(address,{redirectTo:callbackUrl()});
     if(requestError)setError(requestError.message);
-    else {setSentTo(address);setSentKind('reset');onPasswordRecovery();}
+    else {setSentTo(address);setSentKind('reset');}
     setBusy(false);
   }
   async function signInGoogle() {
