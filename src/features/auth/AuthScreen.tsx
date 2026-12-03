@@ -20,7 +20,6 @@ export default function AuthScreen({ signedOut }: { signedOut: boolean }) {
   const [sentTo, setSentTo] = useState('');
   const [sentKind, setSentKind] = useState<'magic' | 'signup' | 'reset'>('magic');
   const [error, setError] = useState('');
-  const googleReady = import.meta.env.VITE_GOOGLE_AUTH_ENABLED === 'true';
 
   function switchMode(next: AuthMode) {
     setMode(next); setError(''); setSentTo(''); setPassword(''); setConfirm('');
@@ -72,11 +71,6 @@ export default function AuthScreen({ signedOut }: { signedOut: boolean }) {
     else {setSentTo(address);setSentKind('reset');}
     setBusy(false);
   }
-  async function signInGoogle() {
-    setBusy(true);setError('');
-    const {error:oauthError}=await supabase.auth.signInWithOAuth({provider:'google',options:{redirectTo:callbackUrl()}});
-    if(oauthError){setError('Google sign-in could not start: '+oauthError.message);setBusy(false);}
-  }
   return <section className="auth-layout" aria-label="Roamora account access">
     <div className="auth-intro">
       <p className="eyebrow">YOUR JOURNEY STARTS HERE</p>
@@ -99,10 +93,6 @@ export default function AuthScreen({ signedOut }: { signedOut: boolean }) {
         <p>{sentKind==='reset'?'Open the link to choose a new password.':sentKind==='signup'?'Confirm your email before signing in.':'Open the link on this device to continue.'}</p>
         <button className="auth-secondary" type="button" onClick={()=>{setSentTo('');setPassword('');}}>Back to sign in</button>
       </div> : <>
-        {googleReady && <>
-          <button className="auth-google" type="button" onClick={()=>void signInGoogle()} disabled={busy}><span className="google-g" aria-hidden="true">G</span>Continue with Google</button>
-          <div className="auth-divider"><span>or use your email</span></div>
-        </>}
         <div className="auth-methods" aria-label="Sign in method">
           <button className={method==='password'?'selected':''} type="button" aria-pressed={method==='password'} onClick={()=>{setMethod('password');setError('');}}>Password</button>
           <button className={method==='magic'?'selected':''} type="button" aria-pressed={method==='magic'} onClick={()=>{setMethod('magic');setError('');}}>Email link</button>
